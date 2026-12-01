@@ -138,15 +138,24 @@ public class MainActivity extends Activity {
     private Button[]                  midiCCCtrlLearnBtns    = null;
     private android.widget.TextView[] midiCCCtrlKeyboardKeyViews = null;
     private Button[]                  midiCCCtrlKeyboardLearnBtns = null;
+    private SeekBar[]                 midiCCCtrlPadSeekBars = null;
+    private CheckBox[]                midiCCCtrlPadDelayChecks = null;
     private String[]                  midiCCCtrlKeys         = null;
-    private static final String[] MIDI_CC_CONTROL_KEYS = {
+    private static final String[] MIDI_CC_GLOBAL_CONTROL_KEYS = {
             "midi_cc_volume", "midi_cc_tempo", "midi_cc_pitch", "midi_cc_kit",
             "midi_cc_volume_minus", "midi_cc_volume_plus", "midi_cc_tempo_minus",
             "midi_cc_tempo_plus", "midi_cc_pitch_minus", "midi_cc_pitch_plus",
-            "midi_cc_stop", "midi_cc_kit_prev", "midi_cc_kit_next", "midi_cc_connect_toggle"
+            "midi_cc_stop", "midi_cc_kit_prev", "midi_cc_kit_next", "midi_cc_connect_toggle",
+            "midi_cc_delay_minus", "midi_cc_delay_plus"
     };
-    private static final int[] MIDI_CC_CONTROL_DEFAULTS =
-            {7, 20, 21, 22, 80, 81, 82, 83, 84, 85, 123, 24, 25, 26};
+    private static final int[] MIDI_CC_GLOBAL_CONTROL_DEFAULTS =
+            {7, 20, 21, 22, 80, 81, 82, 83, 84, 85, 123, 24, 25, 26, 86, 87};
+    private static final String[] MIDI_CC_PAD_CONTROL_SUFFIXES = {
+            "volume", "volume_minus", "volume_plus", "pitch", "pitch_minus", "pitch_plus",
+            "delay_toggle", "delay_minus", "delay_plus"
+    };
+    private static final String[] MIDI_CC_CONTROL_KEYS = createMidiCCControlKeys();
+    private static final int[] MIDI_CC_CONTROL_DEFAULTS = createMidiCCControlDefaults();
     private android.app.AlertDialog   midiCCCtrlDialog       = null;
     private Button                    btnCCCtrl              = null;
     // ── MIDI CC step-control debounce ─────────────────────────────────────────
@@ -154,6 +163,7 @@ public class MainActivity extends Activity {
     // or vice-versa. Step controls must fire on ANY value (not just > 0), but we
     // debounce per-CC so a single physical press does not double-step. Index = CC no.
     private volatile long[]           ccStepDebounceMs       = new long[128];
+    private final boolean[]           ccPadDelayTogglePressed = new boolean[128];
 
     // ── Pad Edit dialog preview tracking ──────────────────────────────────────
     // Tracks the pad currently previewing in the Pad Edit dialog so the next
@@ -229,6 +239,7 @@ public class MainActivity extends Activity {
     // Controllable via MIDI CC (pitch knob) and UI slider.
     private float drumMasterPitch = 1.0f;
     private int selectedPad = 0;
+    private volatile int activePadFocus = 0;
     private boolean editMode = false;
     private boolean themeMode = false;
     private int kitIndex  = 1;   // Bank A's active kit number
@@ -749,46 +760,40 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         android.widget.TextView sub = new android.widget.TextView(this);
-        sub.setText("LEARN = MIDI CC; ⌨ KEY = typing keyboard mapping");
+        sub.setText("LEARN = MIDI CC; ⌨ KEY = keyboard mapping; Active Pad −/+ follows last hit");
         sub.setTextColor(0xFFAAAAAA);
         sub.setTextSize(10f);
         sub.setPadding(0, 4, 0, 14);
         root.addView(sub);
 
-        final String[] labels = {"🔊 Volume (absolute)",
-                                  "⏱ Tempo (absolute)",
-                                  "🎵 Pitch (absolute)",
-                                  "🎛 Kit (absolute)",
-                                  "🔊➖ Volume −1",        "🔊➕ Volume +1",
-                                  "⏱➖ Tempo −1",         "⏱➕ Tempo +1",
-                                  "🎵➖ Pitch −1",         "🎵➕ Pitch +1",
-                                  "⏹ Stop All",            "⏮ Kit −1 (Prev)",       "⏭ Kit +1 (Next)",
-                                  "🔌 MIDI Connect"};
-        final String[] keys   = {"midi_cc_volume",
-                                  "midi_cc_tempo",
-                                  "midi_cc_pitch",
-                                  "midi_cc_kit",
-                                  "midi_cc_volume_minus",    "midi_cc_volume_plus",
-                                  "midi_cc_tempo_minus",     "midi_cc_tempo_plus",
-                                  "midi_cc_pitch_minus",     "midi_cc_pitch_plus",
-                                  "midi_cc_stop",            "midi_cc_kit_prev",        "midi_cc_kit_next",
-                                  "midi_cc_connect_toggle"};
-        final int[]    defs   = {7, 20, 21, 22, 80, 81, 82, 83, 84, 85, 123, 24, 25, 26};
+        final String[] labels = createMidiCCControlLabels();
+        final String[] keys = MIDI_CC_CONTROL_KEYS;
+        final int[] defs = MIDI_CC_CONTROL_DEFAULTS;
 
         final android.widget.TextView[] valViews  = new android.widget.TextView[labels.length];
         final Button[]                  learnBtns = new Button[labels.length];
         final android.widget.TextView[] keyboardKeyViews =
                 new android.widget.TextView[labels.length];
         final Button[] keyboardLearnBtns = new Button[labels.length];
+        final SeekBar[] padSeekBars = new SeekBar[labels.length];
+        final CheckBox[] padDelayChecks = new CheckBox[labels.length];
         midiCCCtrlKeys      = keys;
         midiCCCtrlValViews  = valViews;
         midiCCCtrlLearnBtns = learnBtns;
         midiCCCtrlKeyboardKeyViews = keyboardKeyViews;
         midiCCCtrlKeyboardLearnBtns = keyboardLearnBtns;
+        midiCCCtrlPadSeekBars = padSeekBars;
+        midiCCCtrlPadDelayChecks = padDelayChecks;
 
         for (int i = 0; i < labels.length; i++) {
             final int    idx = i;
             final String key = keys[i];
+            final int padIndex = getPadIndexForControlKey(key);
+            final String padAction = getPadControlAction(key);
+
+            if (padIndex >= 0 && "volume".equals(padAction)) {
+                addPadControlHeading(root, padIndex);
+            }
 
             android.widget.LinearLayout row = new android.widget.LinearLayout(this);
             row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -803,8 +808,31 @@ public class MainActivity extends Activity {
                 0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f));
             row.addView(lbl);
 
+            if ((padIndex >= 0 && isStepPadControl(padAction))
+                    || isActivePadStepControl(key)) {
+                Button adjustButton = new Button(this);
+                adjustButton.setText(key.endsWith("_minus") ? "−" : "+");
+                adjustButton.setTextSize(10f);
+                adjustButton.setTextColor(0xFFFFFFFF);
+                adjustButton.setBackgroundColor(0xFF334466);
+                adjustButton.setOnClickListener(v -> {
+                    if (padIndex >= 0) applyPadControl(key, 127);
+                    else applyActivePadStep(getActivePadStepAction(key));
+                });
+                row.addView(adjustButton);
+            } else if (padIndex >= 0 && "delay_toggle".equals(padAction)) {
+                CheckBox delayCheck = new CheckBox(this);
+                delayCheck.setButtonTintList(android.content.res.ColorStateList.valueOf(0xFFFFCC00));
+                delayCheck.setChecked(getPadDelayEnabled(padIndex));
+                delayCheck.setOnCheckedChangeListener((button, checked) ->
+                        applyPadControl(key, checked ? 127 : 0));
+                padDelayChecks[idx] = delayCheck;
+                row.addView(delayCheck);
+            }
+
             android.widget.TextView valView = new android.widget.TextView(this);
-            valView.setText("CC:" + prefs.getInt(key, defs[i]));
+            int mappedCC = prefs.getInt(key, defs[i]);
+            valView.setText(mappedCC < 0 ? "CC:—" : "CC:" + mappedCC);
             valView.setTextColor(0xFF00FF88);
             valView.setTextSize(12f);
             valView.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -876,6 +904,22 @@ public class MainActivity extends Activity {
             keyboardLearnBtns[idx] = keyboardLearnBtn;
             row.addView(keyboardLearnBtn);
             root.addView(row);
+
+            if (padIndex >= 0 && ("volume".equals(padAction) || "pitch".equals(padAction))) {
+                SeekBar padSeek = new SeekBar(this);
+                padSeek.setMax(127);
+                padSeek.setProgress(getPadControlProgress(padIndex, padAction));
+                padSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                        if (fromUser) applyPadControl(key, progress);
+                    }
+                    @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                    @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+                });
+                padSeekBars[idx] = padSeek;
+                root.addView(padSeek);
+            }
         }
 
         android.widget.TextView hint = new android.widget.TextView(this);
@@ -1104,6 +1148,8 @@ public class MainActivity extends Activity {
                 midiCCCtrlLearnBtns = null;
                 midiCCCtrlKeyboardKeyViews = null;
                 midiCCCtrlKeyboardLearnBtns = null;
+                midiCCCtrlPadSeekBars = null;
+                midiCCCtrlPadDelayChecks = null;
                 midiCCCtrlKeys      = null;
             })
             .show();
@@ -1179,6 +1225,28 @@ public class MainActivity extends Activity {
         int ccKitPrev    = prefs.getInt("midi_cc_kit_prev",       24);
         int ccKitNext    = prefs.getInt("midi_cc_kit_next",       25);
 
+        String padControlKey = findPadControlForCC(cc);
+        if (padControlKey != null) {
+            String padAction = getPadControlAction(padControlKey);
+            if (isStepPadControl(padAction)) {
+                long now = System.currentTimeMillis();
+                if (now - ccStepDebounceMs[cc] <= 100) return;
+                ccStepDebounceMs[cc] = now;
+            }
+            if ("delay_toggle".equals(padAction)) {
+                if (value < 64) {
+                    ccPadDelayTogglePressed[cc] = false;
+                    return;
+                }
+                if (ccPadDelayTogglePressed[cc]) return;
+                ccPadDelayTogglePressed[cc] = true;
+                int pad = getPadIndexForControlKey(padControlKey);
+                value = getPadDelayEnabled(pad) ? 0 : 127;
+            }
+            applyPadControl(padControlKey, value);
+            return;
+        }
+
         if (cc == ccStop) {
             // Stop all drum sounds immediately on MIDI thread
             if (this.audioEngine != null) this.audioEngine.stopAll();
@@ -1199,6 +1267,8 @@ public class MainActivity extends Activity {
                 || cc == prefs.getInt("midi_cc_pitch_plus",    85)
                 || cc == prefs.getInt("midi_cc_volume_minus",  80)
                 || cc == prefs.getInt("midi_cc_volume_plus",   81)
+                || cc == prefs.getInt("midi_cc_delay_minus",   86)
+                || cc == prefs.getInt("midi_cc_delay_plus",    87)
                 || cc == prefs.getInt("midi_cc_tempo_minus",   82)
                 || cc == prefs.getInt("midi_cc_tempo_plus",    83)) {
             // Delegate to LoopsActivity (controls background loops).
@@ -1270,14 +1340,23 @@ public class MainActivity extends Activity {
             int ccPitch    = prefs.getInt("midi_cc_pitch",   21);
             int ccPitchMinus = prefs.getInt("midi_cc_pitch_minus", 84);
             int ccPitchPlus  = prefs.getInt("midi_cc_pitch_plus",  85);
+            int ccDelayMinus = prefs.getInt("midi_cc_delay_minus", 86);
+            int ccDelayPlus  = prefs.getInt("midi_cc_delay_plus",  87);
+
+            if (cc == ccVolMinus || cc == ccVolPlus || cc == ccPitchMinus
+                    || cc == ccPitchPlus || cc == ccDelayMinus || cc == ccDelayPlus) {
+                long now = System.currentTimeMillis();
+                if (now - ccStepDebounceMs[cc] <= 100) return;
+                ccStepDebounceMs[cc] = now;
+            }
 
             if (cc == ccVolume) {
                 // Absolute Volume: CC 0-127 → 0%-100% (matches LoopsActivity).
                 drumMasterVolume = Math.max(0f, Math.min(1f, value / 127f));
             } else if (cc == ccVolMinus) {
-                drumMasterVolume = Math.max(0f, drumMasterVolume - 0.01f);
+                applyActivePadStep("volume_minus");
             } else if (cc == ccVolPlus) {
-                drumMasterVolume = Math.min(1f, drumMasterVolume + 0.01f);
+                applyActivePadStep("volume_plus");
             } else if (cc == ccKitAbs) {
                 // Preserve the existing MIDI CC mapping to kits 1-100.
                 // Debounce the actual load so a sweeping pot doesn't keep invalidating
@@ -1309,26 +1388,33 @@ public class MainActivity extends Activity {
                 // currentPitch mapping). Applies to ALL drum pads here.
                 drumMasterPitch = Math.max(0.1f, Math.min(2.0f, value * 2f / 127f));
             } else if (cc == ccPitchMinus) {
-                drumMasterPitch = Math.max(0.1f, drumMasterPitch - 0.01f);
+                applyActivePadStep("pitch_minus");
             } else if (cc == ccPitchPlus) {
-                drumMasterPitch = Math.min(2.0f, drumMasterPitch + 0.01f);
+                applyActivePadStep("pitch_plus");
+            } else if (cc == ccDelayMinus) {
+                applyActivePadStep("delay_minus");
+            } else if (cc == ccDelayPlus) {
+                applyActivePadStep("delay_plus");
             } else {
                 // Tempo has no drum-pad equivalent (pads are one-shot)
                 // — LoopsActivity delegation above already covered it.
                 return;
             }
-            prefs.edit().putFloat("loop_master_volume", drumMasterVolume)
-                    .putFloat("drum_master_pitch", drumMasterPitch).apply();
-            // Move the M-VOL / M-PITCH sliders live so the hardware knob visibly
-            // tracks on this screen (CC runs on the MIDI thread → post to main).
-            runOnUiThread(() -> {
-                if (seekMasterVolume != null) {
-                    seekMasterVolume.setProgress((int) (drumMasterVolume * 100.0f));
-                }
-                if (seekMasterPitch != null) {
-                    seekMasterPitch.setProgress((int) (drumMasterPitch * 100.0f));
-                }
-            });
+            if (cc == ccVolume) {
+                prefs.edit().putFloat("loop_master_volume", drumMasterVolume).apply();
+                runOnUiThread(() -> {
+                    if (seekMasterVolume != null) {
+                        seekMasterVolume.setProgress((int) (drumMasterVolume * 100.0f));
+                    }
+                });
+            } else if (cc == ccPitch) {
+                prefs.edit().putFloat("drum_master_pitch", drumMasterPitch).apply();
+                runOnUiThread(() -> {
+                    if (seekMasterPitch != null) {
+                        seekMasterPitch.setProgress((int) (drumMasterPitch * 100.0f));
+                    }
+                });
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -1383,6 +1469,7 @@ public class MainActivity extends Activity {
      */
     private void playPadSoundImmediate(int index, float velocityScale) {
         try {
+            activePadFocus = index;
             // Bank A: plays when bankMode is BANK_A or LAYER_AB
             if (bankMode != BANK_B) {
                 AudioEngine.SampleData sampleData = this.samples[index];
@@ -1408,8 +1495,17 @@ public class MainActivity extends Activity {
                         this.padChokeGroupB[index], 0.0f, 0.0f, this.padPanB[index]);
                 }
             }
+            postActivePadFocusUi(index);
         } catch (Exception e) {
         }
+    }
+
+    private void postActivePadFocusUi(int index) {
+        runOnUiThread(() -> {
+            selectedPad = index;
+            if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(index));
+            refreshSeekBarsForCurrentBankAndPad();
+        });
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1441,6 +1537,238 @@ public class MainActivity extends Activity {
         ed.apply();
     }
 
+    private static String[] createMidiCCControlKeys() {
+        String[] result = java.util.Arrays.copyOf(
+                MIDI_CC_GLOBAL_CONTROL_KEYS,
+                MIDI_CC_GLOBAL_CONTROL_KEYS.length + 8 * MIDI_CC_PAD_CONTROL_SUFFIXES.length);
+        int index = MIDI_CC_GLOBAL_CONTROL_KEYS.length;
+        for (int pad = 1; pad <= 8; pad++) {
+            for (String action : MIDI_CC_PAD_CONTROL_SUFFIXES) {
+                result[index++] = "midi_cc_pad_" + pad + "_" + action;
+            }
+        }
+        return result;
+    }
+
+    private static int[] createMidiCCControlDefaults() {
+        int[] result = java.util.Arrays.copyOf(
+                MIDI_CC_GLOBAL_CONTROL_DEFAULTS,
+                MIDI_CC_GLOBAL_CONTROL_DEFAULTS.length + 8 * MIDI_CC_PAD_CONTROL_SUFFIXES.length);
+        for (int i = MIDI_CC_GLOBAL_CONTROL_DEFAULTS.length; i < result.length; i++) {
+            result[i] = -1;
+        }
+        return result;
+    }
+
+    private static String[] createMidiCCControlLabels() {
+        String[] labels = new String[MIDI_CC_CONTROL_KEYS.length];
+        String[] globalLabels = {
+                "🔊 Volume (absolute)", "⏱ Tempo (absolute)", "🎵 Pitch (absolute)",
+                "🎛 Kit (absolute)", "🔊➖ Active Pad Volume −", "🔊➕ Active Pad Volume +",
+                "⏱➖ Tempo −1", "⏱➕ Tempo +1", "🎵➖ Active Pad Pitch −", "🎵➕ Active Pad Pitch +",
+                "⏹ Stop All", "⏮ Kit −1 (Prev)", "⏭ Kit +1 (Next)", "🔌 MIDI Connect",
+                "Active Pad Delay −", "Active Pad Delay +"
+        };
+        System.arraycopy(globalLabels, 0, labels, 0, globalLabels.length);
+        int index = globalLabels.length;
+        for (int pad = 1; pad <= 8; pad++) {
+            labels[index++] = "Pad " + pad + " Volume (absolute)";
+            labels[index++] = "Pad " + pad + " Volume −";
+            labels[index++] = "Pad " + pad + " Volume +";
+            labels[index++] = "Pad " + pad + " Pitch (absolute)";
+            labels[index++] = "Pad " + pad + " Pitch −";
+            labels[index++] = "Pad " + pad + " Pitch +";
+            labels[index++] = "Pad " + pad + " Delay On/Off";
+            labels[index++] = "Pad " + pad + " Delay Time − (10 ms)";
+            labels[index++] = "Pad " + pad + " Delay Time + (10 ms)";
+        }
+        return labels;
+    }
+
+    private static int getPadIndexForControlKey(String key) {
+        String prefix = "midi_cc_pad_";
+        if (!key.startsWith(prefix)) return -1;
+        int separator = key.indexOf('_', prefix.length());
+        if (separator < 0) return -1;
+        try {
+            int pad = Integer.parseInt(key.substring(prefix.length(), separator)) - 1;
+            return pad >= 0 && pad < 8 ? pad : -1;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private static String getPadControlAction(String key) {
+        int pad = getPadIndexForControlKey(key);
+        if (pad < 0) return "";
+        int separator = key.indexOf('_', "midi_cc_pad_".length());
+        return key.substring(separator + 1);
+    }
+
+    private static boolean isStepPadControl(String action) {
+        return action.endsWith("_minus") || action.endsWith("_plus");
+    }
+
+    private static boolean isActivePadStepControl(String key) {
+        return "midi_cc_volume_minus".equals(key) || "midi_cc_volume_plus".equals(key)
+                || "midi_cc_pitch_minus".equals(key) || "midi_cc_pitch_plus".equals(key)
+                || "midi_cc_delay_minus".equals(key) || "midi_cc_delay_plus".equals(key);
+    }
+
+    private static String getActivePadStepAction(String key) {
+        return key.substring("midi_cc_".length());
+    }
+
+    private static String getPadControlKey(int pad, String action) {
+        return "midi_cc_pad_" + (pad + 1) + "_" + action;
+    }
+
+    private void addPadControlHeading(android.widget.LinearLayout root, int pad) {
+        android.widget.TextView heading = new android.widget.TextView(this);
+        heading.setText("PAD " + (pad + 1) + " — per-pad controls");
+        heading.setTextColor(0xFFFFCC00);
+        heading.setTextSize(12f);
+        heading.setTypeface(null, android.graphics.Typeface.BOLD);
+        heading.setPadding(0, 14, 0, 2);
+        root.addView(heading);
+    }
+
+    private float getPadVolumeValue(int pad) {
+        return bankMode == BANK_B ? padVolumeB[pad] : padVolume[pad];
+    }
+
+    private float getPadPitchValue(int pad) {
+        return bankMode == BANK_B ? padPitchB[pad] : padPitch[pad];
+    }
+
+    private boolean getPadDelayEnabled(int pad) {
+        return bankMode == BANK_B ? padDelayOnB[pad] : padDelayOn[pad];
+    }
+
+    private int getPadControlProgress(int pad, String action) {
+        if ("volume".equals(action)) {
+            return Math.round(Math.max(0f, Math.min(1f, getPadVolumeValue(pad))) * 127f);
+        }
+        float pitch = Math.max(0.5f, Math.min(1.5f, getPadPitchValue(pad)));
+        return Math.round((pitch - 0.5f) * 127f);
+    }
+
+    private String findPadControlForCC(int cc) {
+        for (int i = MIDI_CC_GLOBAL_CONTROL_KEYS.length; i < MIDI_CC_CONTROL_KEYS.length; i++) {
+            int mappedCC = prefs.getInt(MIDI_CC_CONTROL_KEYS[i], MIDI_CC_CONTROL_DEFAULTS[i]);
+            if (mappedCC >= 0 && mappedCC == cc) {
+                return MIDI_CC_CONTROL_KEYS[i];
+            }
+        }
+        return null;
+    }
+
+    private void persistPadControlValues(int pad) {
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putFloat("kit_" + kitIndex + "_vol_" + pad, padVolume[pad]);
+        editor.putFloat("kit_" + kitIndex + "_pitch_" + pad, padPitch[pad]);
+        editor.putBoolean("kit_" + kitIndex + "_dlyon_" + pad, padDelayOn[pad]);
+        editor.putFloat("kit_" + kitIndex + "_dlyt_" + pad, padDelayTime[pad]);
+        editor.putFloat("kit_" + kitIndexB + "_B_vol_" + pad, padVolumeB[pad]);
+        editor.putFloat("kit_" + kitIndexB + "_B_pitch_" + pad, padPitchB[pad]);
+        editor.putBoolean("kit_" + kitIndexB + "_B_dlyon_" + pad, padDelayOnB[pad]);
+        editor.putFloat("kit_" + kitIndexB + "_B_dlyt_" + pad, padDelayTimeB[pad]);
+        editor.apply();
+    }
+
+    private void applyPadControl(String key, int value) {
+        int pad = getPadIndexForControlKey(key);
+        if (pad < 0) return;
+        String action = getPadControlAction(key);
+        boolean updateBankB = bankMode == BANK_B || bankMode == LAYER_AB;
+        boolean updateBankA = bankMode != BANK_B;
+        float controlValue = Math.max(0f, Math.min(127f, value)) / 127f;
+
+        if ("volume".equals(action)) {
+            if (updateBankA) padVolume[pad] = controlValue;
+            if (updateBankB) padVolumeB[pad] = controlValue;
+        } else if ("volume_minus".equals(action) || "volume_plus".equals(action)) {
+            float delta = action.endsWith("_minus") ? -0.01f : 0.01f;
+            if (updateBankA) padVolume[pad] = Math.max(0f, Math.min(1f, padVolume[pad] + delta));
+            if (updateBankB) padVolumeB[pad] = Math.max(0f, Math.min(1f, padVolumeB[pad] + delta));
+        } else if ("pitch".equals(action)) {
+            float pitch = 0.5f + controlValue;
+            if (updateBankA) padPitch[pad] = pitch;
+            if (updateBankB) padPitchB[pad] = pitch;
+        } else if ("pitch_minus".equals(action) || "pitch_plus".equals(action)) {
+            float delta = action.endsWith("_minus") ? -0.01f : 0.01f;
+            if (updateBankA) padPitch[pad] = Math.max(0.5f, Math.min(1.5f, padPitch[pad] + delta));
+            if (updateBankB) padPitchB[pad] = Math.max(0.5f, Math.min(1.5f, padPitchB[pad] + delta));
+        } else if ("delay_toggle".equals(action)) {
+            boolean enabled = value >= 64;
+            if (updateBankA) padDelayOn[pad] = enabled;
+            if (updateBankB) padDelayOnB[pad] = enabled;
+        } else if ("delay_minus".equals(action) || "delay_plus".equals(action)) {
+            float delta = action.endsWith("_minus") ? -10f : 10f;
+            if (updateBankA) padDelayTime[pad] = Math.max(0f, Math.min(500f, padDelayTime[pad] + delta));
+            if (updateBankB) padDelayTimeB[pad] = Math.max(0f, Math.min(500f, padDelayTimeB[pad] + delta));
+        } else {
+            return;
+        }
+
+        persistPadControlValues(pad);
+        runOnUiThread(() -> {
+            if (pad == selectedPad) refreshSeekBarsForCurrentBankAndPad();
+            if (midiCCCtrlPadSeekBars != null) {
+                for (int i = MIDI_CC_GLOBAL_CONTROL_KEYS.length; i < MIDI_CC_CONTROL_KEYS.length; i++) {
+                    if (getPadIndexForControlKey(MIDI_CC_CONTROL_KEYS[i]) != pad
+                            || midiCCCtrlPadSeekBars[i] == null) continue;
+                    String controlAction = getPadControlAction(MIDI_CC_CONTROL_KEYS[i]);
+                    midiCCCtrlPadSeekBars[i].setProgress(getPadControlProgress(pad, controlAction));
+                }
+            }
+            if (midiCCCtrlPadDelayChecks != null) {
+                for (int i = MIDI_CC_GLOBAL_CONTROL_KEYS.length; i < MIDI_CC_CONTROL_KEYS.length; i++) {
+                    if (getPadIndexForControlKey(MIDI_CC_CONTROL_KEYS[i]) == pad
+                            && midiCCCtrlPadDelayChecks[i] != null) {
+                        midiCCCtrlPadDelayChecks[i].setChecked(getPadDelayEnabled(pad));
+                    }
+                }
+            }
+        });
+    }
+
+    private void applyActivePadStep(String action) {
+        int pad = activePadFocus;
+        if (pad < 0 || pad >= 8) return;
+        boolean updateBankB = bankMode == BANK_B || bankMode == LAYER_AB;
+        boolean updateBankA = bankMode != BANK_B;
+        float delta = action.endsWith("_minus") ? -0.01f : 0.01f;
+        if ("volume_minus".equals(action) || "volume_plus".equals(action)) {
+            if (updateBankA) padVolume[pad] = Math.max(0f, Math.min(1f, padVolume[pad] + delta));
+            if (updateBankB) padVolumeB[pad] = Math.max(0f, Math.min(1f, padVolumeB[pad] + delta));
+        } else if ("pitch_minus".equals(action) || "pitch_plus".equals(action)) {
+            if (updateBankA) padPitch[pad] = Math.max(0.5f, Math.min(1.5f, padPitch[pad] + delta));
+            if (updateBankB) padPitchB[pad] = Math.max(0.5f, Math.min(1.5f, padPitchB[pad] + delta));
+        } else if ("delay_minus".equals(action) || "delay_plus".equals(action)) {
+            float delayDelta = action.endsWith("_minus") ? -10f : 10f;
+            if (updateBankA) padDelayTime[pad] = Math.max(0f, Math.min(500f, padDelayTime[pad] + delayDelta));
+            if (updateBankB) padDelayTimeB[pad] = Math.max(0f, Math.min(500f, padDelayTimeB[pad] + delayDelta));
+        } else {
+            return;
+        }
+        persistPadControlValues(pad);
+        runOnUiThread(() -> {
+            selectedPad = pad;
+            if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(pad));
+            refreshSeekBarsForCurrentBankAndPad();
+            if (midiCCCtrlPadSeekBars != null) {
+                for (int i = MIDI_CC_GLOBAL_CONTROL_KEYS.length; i < MIDI_CC_CONTROL_KEYS.length; i++) {
+                    if (getPadIndexForControlKey(MIDI_CC_CONTROL_KEYS[i]) == pad
+                            && midiCCCtrlPadSeekBars[i] != null) {
+                        midiCCCtrlPadSeekBars[i].setProgress(
+                                getPadControlProgress(pad, getPadControlAction(MIDI_CC_CONTROL_KEYS[i])));
+                    }
+                }
+            }
+        });
+    }
+
     private String keyboardKeyLabel(int keyCode) {
         if (keyCode == android.view.KeyEvent.KEYCODE_UNKNOWN) return "Unassigned";
         String label = android.view.KeyEvent.keyCodeToString(keyCode);
@@ -1465,8 +1793,17 @@ public class MainActivity extends Activity {
             for (int i = 0; i < MIDI_CC_CONTROL_KEYS.length; i++) {
                 if (prefs.getInt("midi_cc_keyboard_" + MIDI_CC_CONTROL_KEYS[i],
                         android.view.KeyEvent.KEYCODE_UNKNOWN) == event.getKeyCode()) {
-                    handleMidiCC(prefs.getInt(MIDI_CC_CONTROL_KEYS[i],
-                            MIDI_CC_CONTROL_DEFAULTS[i]), 127);
+                    String controlKey = MIDI_CC_CONTROL_KEYS[i];
+                    int mappedValue = 127;
+                    if ("delay_toggle".equals(getPadControlAction(controlKey))) {
+                        int pad = getPadIndexForControlKey(controlKey);
+                        mappedValue = getPadDelayEnabled(pad) ? 0 : 127;
+                    }
+                    if (getPadIndexForControlKey(controlKey) >= 0) {
+                        applyPadControl(controlKey, mappedValue);
+                    } else {
+                        handleMidiCC(prefs.getInt(controlKey, MIDI_CC_CONTROL_DEFAULTS[i]), mappedValue);
+                    }
                     return true;
                 }
             }
@@ -2469,16 +2806,21 @@ public class MainActivity extends Activity {
 
     private void adjustDelayTime(int amount) {
         if (seekDelayTime == null) return;
+        int pad = activePadFocus;
+        if (pad < 0 || pad >= 8) return;
+        selectedPad = pad;
+        if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(pad));
+        refreshSeekBarsForCurrentBankAndPad();
         int previousProgress = seekDelayTime.getProgress();
         int progress = Math.max(0, Math.min(seekDelayTime.getMax(), previousProgress + amount));
         if (progress == previousProgress) return;
         seekDelayTime.setProgress(progress);
         if (bankMode == BANK_B) {
-            padDelayTimeB[selectedPad] = progress;
+            padDelayTimeB[pad] = progress;
         } else {
-            padDelayTime[selectedPad] = progress;
+            padDelayTime[pad] = progress;
             if (bankMode == LAYER_AB) {
-                padDelayTimeB[selectedPad] = progress;
+                padDelayTimeB[pad] = progress;
             }
         }
         saveKitToMemory(kitIndex);
@@ -2486,6 +2828,11 @@ public class MainActivity extends Activity {
 
     private void adjustPadPitch(int amount) {
         if (seekPitch == null) return;
+        int pad = activePadFocus;
+        if (pad < 0 || pad >= 8) return;
+        selectedPad = pad;
+        if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(pad));
+        refreshSeekBarsForCurrentBankAndPad();
         int previousProgress = seekPitch.getProgress();
         seekPitch.setProgress(Math.max(0, Math.min(seekPitch.getMax(), previousProgress + amount)));
         if (seekPitch.getProgress() != previousProgress) {
@@ -2924,12 +3271,14 @@ public class MainActivity extends Activity {
     }
 
     public void playPadSound(int index) {
+        activePadFocus = index;
         AudioEngine.SampleData sampleData = this.samples[index];
         if (sampleData == null) {
             Toast.makeText(this, "No WAV Selected!", 0).show();
         } else {
             this.audioEngine.playSample(index, sampleData, this.padVolume[index] * this.padGain[index] * this.drumMasterVolume, 1.0f, this.padPitch[index] * this.drumMasterPitch, 0, this.padDelayOn[index], this.padDelayTime[index], this.padDelayLevel[index], this.padEqLow[index], this.padEqMid[index], this.padEqHigh[index], this.padChokeGroup[index], 0.0f, 0.0f, this.padPan[index]);
         }
+        postActivePadFocusUi(index);
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -2968,6 +3317,7 @@ public class MainActivity extends Activity {
                 }
                 MainActivity.this.lastHitTime[this.index] = now;
                 MainActivity.this.activePointerId[this.index] = pointerId;
+                MainActivity.this.activePadFocus = this.index;
                 if (MainActivity.this.themeMode) {
                     v.setPressed(true);
                     MainActivity.this.selectedPad = this.index;
