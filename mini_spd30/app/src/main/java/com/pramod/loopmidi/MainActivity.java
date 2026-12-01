@@ -1513,7 +1513,7 @@ public class MainActivity extends Activity {
     private void postActivePadFocusUi(int index) {
         runOnUiThread(() -> {
             selectedPad = index;
-            if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(index));
+            if (txtSelectedPad != null) txtSelectedPad.setText("Selected: PAD " + (index + 1));
             refreshSeekBarsForCurrentBankAndPad();
         });
     }
@@ -1745,7 +1745,7 @@ public class MainActivity extends Activity {
         persistPadControlValues(pad);
         runOnUiThread(() -> {
             selectedPad = pad;
-            if (txtSelectedPad != null) txtSelectedPad.setText(selectedPadLabel(pad));
+            if (txtSelectedPad != null) txtSelectedPad.setText("Selected: PAD " + (pad + 1));
             refreshSeekBarsForCurrentBankAndPad();
             if (midiCCCtrlPadSeekBars != null) {
                 for (int i = MIDI_CC_GLOBAL_CONTROL_KEYS.length; i < MIDI_CC_CONTROL_KEYS.length; i++) {
