@@ -532,7 +532,7 @@ final class PadThemeCustomizer {
     private void applyPadImage(int padIndex) {
         int preset = preferences.getInt(KEY_PRESET, 0);
         pads[padIndex].setTextColor(preset == 3 ? 0xFF172033 : Color.WHITE);
-        Drawable base = createPadBase();
+        Drawable base = createPadBase(pads[padIndex]);
         String uriText = preferences.getString(KEY_PAD_IMAGE + padIndex, null);
         if (uriText == null) {
             pads[padIndex].setBackground(addPadBorder(padIndex, base));
@@ -554,7 +554,7 @@ final class PadThemeCustomizer {
         } catch (Exception error) {
             Log.e(TAG, "Could not load pad theme image for pad " + (padIndex + 1), error);
             preferences.edit().remove(KEY_PAD_IMAGE + padIndex).apply();
-            pads[padIndex].setBackground(addPadBorder(padIndex, createPadBase()));
+            pads[padIndex].setBackground(addPadBorder(padIndex, createPadBase(pads[padIndex])));
             Toast.makeText(activity, "Saved image for PAD " + (padIndex + 1)
                     + " is unavailable", Toast.LENGTH_LONG).show();
         }
@@ -764,19 +764,19 @@ final class PadThemeCustomizer {
                 Math.min(255, Color.blue(color) + 32));
     }
 
-    private Drawable createPadSelector(int preset) {
+    private Drawable createPadSelector(int preset, View padView) {
         StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, createPadSelectorState(preset, true));
-        states.addState(new int[0], createPadSelectorState(preset, false));
+        states.addState(new int[]{android.R.attr.state_pressed}, createPadSelectorState(preset, true, padView));
+        states.addState(new int[0], createPadSelectorState(preset, false, padView));
         return states;
     }
 
-    private Drawable createPadSelectorState(int preset, boolean pressed) {
+    private Drawable createPadSelectorState(int preset, boolean pressed, View padView) {
         int[] colors = padSelectorColors(preset);
         LayerDrawable layers;
         if (pressed) {
             layers = new LayerDrawable(new Drawable[]{createPadSurface(
-                    colors[0], colors[1], colors[2], colors[3], true)});
+                    colors[0], colors[1], colors[2], colors[3], true, padView)});
             layers.setLayerInset(0, dp(4), dp(4), 0, 0);
             return layers;
         }
@@ -785,7 +785,7 @@ final class PadThemeCustomizer {
         shadow.setShape(GradientDrawable.RECTANGLE);
         shadow.setCornerRadius(dp(18));
         shadow.setColor(preset == 0 ? 0xFF05090E : 0x99000000);
-        Drawable face = createPadSurface(colors[4], colors[5], colors[6], colors[7], false);
+        Drawable face = createPadSurface(colors[4], colors[5], colors[6], colors[7], false, padView);
         GradientDrawable gloss = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0x77FFFFFF, 0x00FFFFFF});
         gloss.setShape(GradientDrawable.RECTANGLE);
@@ -803,13 +803,17 @@ final class PadThemeCustomizer {
     }
 
     private Drawable createPadSurface(int topColor, int middleColor, int bottomColor,
-                                      int borderColor, boolean pressed) {
+                                      int borderColor, boolean pressed, View padView) {
         GradientDrawable surface = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{topColor, middleColor, bottomColor});
         surface.setShape(GradientDrawable.RECTANGLE);
         surface.setCornerRadius(dp(18));
         surface.setStroke(dp(pressed ? 3 : 2), borderColor);
-        surface.setPadding(dp(6), dp(6), dp(6), dp(6));
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            surface.setPadding(dp(6), dp(6), dp(6), dp(6));
+        } else {
+            padView.setPadding(dp(6), dp(6), dp(6), dp(6));
+        }
         return surface;
     }
 
@@ -1185,9 +1189,9 @@ final class PadThemeCustomizer {
         }
     }
 
-    private Drawable createPadBase() {
+    private Drawable createPadBase(View padView) {
         int preset = preferences.getInt(KEY_PRESET, 0);
-        return createPadSelector(preset);
+        return createPadSelector(preset, padView);
     }
 
     private Drawable addPadBorder(int padIndex, Drawable base) {
